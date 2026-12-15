@@ -65,11 +65,13 @@ async fn dispatch(
                 &[],
                 force,
             )?;
+            let steps = workflow.steps.len();
+            let layers = graph.layers.len();
             println!(
-                "{}: {} steps in {} layers, required executables available",
+                "{}: {steps} {} in {layers} {}, required executables available",
                 workflow.name,
-                workflow.steps.len(),
-                graph.layers.len()
+                if steps == 1 { "step" } else { "steps" },
+                if layers == 1 { "layer" } else { "layers" },
             );
             if !models.is_empty() {
                 println!(

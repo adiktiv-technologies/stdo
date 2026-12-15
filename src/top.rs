@@ -146,7 +146,7 @@ impl Dashboard<'_> {
                 let (label, color) = match done.map(|s| s.kind) {
                     Some("timed_out") => ("● TIMEOUT", 31),
                     Some("cancelled") => ("CANCEL", 33),
-                    Some("missing") => ("MISSING", 33),
+                    Some("missing") => ("○ MISSING", 33),
                     Some("skipped") => ("SKIP", 36),
                     Some("cache_hit") => ("● CACHE", 32),
                     Some("switch") => ("● PASS", 32),

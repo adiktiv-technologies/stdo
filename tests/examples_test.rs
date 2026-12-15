@@ -151,7 +151,7 @@ fn architecture_audit_checks_the_checkout_and_counts_rust_source() {
 fn release_readiness_renders_markdown_and_valid_json() {
     assert_eq!(
         invoke("doctor", READINESS, &[]),
-        "stdo-release-readiness: 2 steps in 1 layers, required executables available\n"
+        "stdo-release-readiness: 2 steps in 1 layer, required executables available\n"
     );
     let card = invoke("run", READINESS, &[]);
     assert!(card.contains("# stdo release readiness\n"));
