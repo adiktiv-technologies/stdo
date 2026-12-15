@@ -16,7 +16,7 @@ const TRIAGE: &str = "examples/08-ollama-local-pr-triage.yaml";
 const HTTP: &str = "examples/09-generic-http-api-pipeline.yaml";
 const CAPSULE: &str = "examples/10-youtube-capsule-generator.yaml";
 const COMPOSABLE: &str = "examples/11-composable-subworkflows.yaml";
-const GALLERY: [&str; 12] = [
+const GALLERY: [&str; 13] = [
     AUDIT,
     ETL,
     GATE,
@@ -29,6 +29,7 @@ const GALLERY: [&str; 12] = [
     CAPSULE,
     COMPOSABLE,
     "examples/12-count-words.yaml",
+    "examples/13-maintenance.yaml",
 ];
 
 fn root() -> &'static Path {

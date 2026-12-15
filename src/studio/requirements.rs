@@ -36,7 +36,11 @@ pub(super) fn summary(workflow: &Workflow, overrides: &[String]) -> Value {
             binary_sources
                 .entry(program.clone())
                 .or_default()
-                .insert("step cmd");
+                .insert(if command.optional {
+                    "optional step"
+                } else {
+                    "step cmd"
+                });
             let basename = std::path::Path::new(program)
                 .file_name()
                 .and_then(|value| value.to_str())
@@ -90,7 +94,8 @@ pub(super) fn summary(workflow: &Workflow, overrides: &[String]) -> Value {
         .into_iter()
         .map(|name| {
             let path = resolve_executable(&name).and_then(|path| std::fs::canonicalize(path).ok());
-            json!({"name":name,"installed":path.is_some(),"path":path,"sources":binary_sources.get(&name)})
+            let optional=binary_sources.get(&name).is_some_and(|sources|sources.len()==1 && sources.contains("optional step"));
+            json!({"name":name,"optional":optional,"installed":path.is_some(),"path":path,"sources":binary_sources.get(&name)})
         })
         .collect();
     let inputs: Vec<_> = workflow
@@ -159,6 +164,9 @@ pub(super) fn recursive(
                         .iter_mut()
                         .find(|item| item["name"] == entry["name"])
                     {
+                        if entry["optional"] != true {
+                            existing["optional"] = json!(false);
+                        }
                         let sources = existing["sources"].as_array_mut().expect("sources");
                         if !sources.contains(&origin) {
                             sources.push(origin);

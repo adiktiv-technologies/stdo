@@ -205,6 +205,9 @@ impl Discovery<'_> {
             let Some(program) = render(executable)? else {
                 continue;
             };
+            if command.optional && super::executable_missing(&program) {
+                continue;
+            }
             if Path::new(&program)
                 .file_name()
                 .is_none_or(|name| name != "stdo")

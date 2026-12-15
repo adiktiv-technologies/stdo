@@ -23,6 +23,13 @@ pub(crate) struct ExecutionPlan {
     pub live_sources: Vec<Option<usize>>,
 }
 
+#[derive(Default)]
+struct Wave<'a> {
+    count: usize,
+    locks: BTreeSet<&'a str>,
+    steps: Vec<(usize, usize)>,
+}
+
 impl Graph {
     pub(crate) fn execution_plan(&self, workflow: &Workflow, no_cache: bool) -> ExecutionPlan {
         let mut groups = Vec::<Vec<_>>::new();
@@ -33,6 +40,10 @@ impl Graph {
                 // Cache keys and retries need complete stdin. A retrying
                 // producer only exposes the output of its successful attempt.
                 let source = self.stream_sources[index].filter(|&source| {
+                    let id = &workflow.steps[source].id;
+                    if workflow.steps[index].depends_on.contains(id) {
+                        return false;
+                    }
                     matches!(&workflow.steps[index].kind, StepKind::Command(step) if step.pipe_mode == PipeMode::Concurrent && !step.retries() && (no_cache || !step.cache))
                         && matches!(&workflow.steps[source].kind, StepKind::Command(step) if !step.retries())
                 });
@@ -53,6 +64,72 @@ impl Graph {
             groups,
             live_sources,
         }
+    }
+
+    pub(crate) fn scheduled_plan(
+        &self,
+        workflow: &Workflow,
+        no_cache: bool,
+    ) -> Result<ExecutionPlan, Error> {
+        let mut plan = self.execution_plan(workflow, no_cache);
+        if workflow.max_concurrency.is_none()
+            && !workflow
+                .steps
+                .iter()
+                .any(|s| matches!(&s.kind, StepKind::Command(c) if c.resource_lock.is_some()))
+        {
+            return Ok(plan);
+        }
+        let limit = workflow.max_concurrency.unwrap_or(usize::MAX);
+        let mut scheduled = Vec::new();
+        for group in plan.groups {
+            // Live producers and all their consumers must start in the same wave.
+            let mut roots = HashMap::new();
+            let mut bundles = Vec::<Vec<(usize, usize)>>::new();
+            for (layer, index) in group {
+                let bundle = match plan.live_sources[index] {
+                    Some(parent) => roots[&parent],
+                    None => {
+                        bundles.push(Vec::new());
+                        bundles.len() - 1
+                    }
+                };
+                roots.insert(index, bundle);
+                bundles[bundle].push((layer, index));
+            }
+            let mut waves = Vec::<Wave>::new();
+            for bundle in bundles {
+                let mut locks = BTreeSet::new();
+                let mut count = 0;
+                for &(_, index) in &bundle {
+                    if let StepKind::Command(command) = &workflow.steps[index].kind {
+                        count += 1;
+                        if let Some(lock) = &command.resource_lock {
+                            if !locks.insert(lock.as_str()) {
+                                return Err(Error::InvalidWorkflow(format!("live pipe requires resource_lock {lock:?} twice; use an atomic pipe with captured output")));
+                            }
+                        }
+                    }
+                }
+                if count > limit {
+                    return Err(Error::InvalidWorkflow(format!("live pipe requires {count} simultaneous commands, exceeding max_concurrency {limit}")));
+                }
+                let slot = waves
+                    .iter()
+                    .position(|w| w.count + count <= limit && w.locks.is_disjoint(&locks))
+                    .unwrap_or_else(|| {
+                        waves.push(Wave::default());
+                        waves.len() - 1
+                    });
+                let wave = &mut waves[slot];
+                wave.count += count;
+                wave.locks.extend(locks);
+                wave.steps.extend(bundle);
+            }
+            scheduled.extend(waves.into_iter().map(|w| w.steps));
+        }
+        plan.groups = scheduled;
+        Ok(plan)
     }
 
     pub fn build(workflow: &Workflow) -> Result<Self, Error> {
@@ -82,6 +159,9 @@ impl Graph {
         let mut stream_sources = vec![None; workflow.steps.len()];
         for (index, step) in workflow.steps.iter().enumerate() {
             let location = format!("step {:?}", step.id);
+            for id in &step.depends_on {
+                dependencies[index].insert(step_index(&indices, &location, id)?);
+            }
             let templates = match &step.kind {
                 StepKind::Command(command) => {
                     command.validate_options(&location)?;
@@ -176,7 +256,15 @@ impl Graph {
         let steps = workflow.steps.len();
         let depth = layers.len();
         let max_width = layers.iter().map(Vec::len).max().unwrap_or(0);
-        if steps > MAX_STEPS || depth > MAX_DEPTH || max_width > MAX_LAYER_WIDTH {
+        if workflow.max_concurrency == Some(0) {
+            return Err(Error::InvalidWorkflow(
+                "max_concurrency must be positive".into(),
+            ));
+        }
+        let bounded = workflow
+            .max_concurrency
+            .is_some_and(|limit| limit <= MAX_LAYER_WIDTH);
+        if steps > MAX_STEPS || depth > MAX_DEPTH || (max_width > MAX_LAYER_WIDTH && !bounded) {
             if !force {
                 return Err(Error::GraphLimitExceeded {
                     steps,
@@ -196,7 +284,7 @@ impl Graph {
             dependencies,
             stream_sources,
         };
-        let plan = graph.execution_plan(workflow, false);
+        let plan = graph.scheduled_plan(workflow, false)?;
         for (index, step) in workflow.steps.iter().enumerate() {
             if let StepKind::Command(command) = &step.kind {
                 if let Some(source) = &command.pipe_from {

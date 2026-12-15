@@ -88,6 +88,16 @@ Set `parse_stdout: jsonl` to validate each non-empty JSON Lines record as stdout
 
 By default, `run` and `doctor` allow up to 64 steps, 16 layers, and 16 steps per layer. Captured streams have an 8 MiB limit each, with a shared 32 MiB budget for captured data, pipe buffers, and rendered I/O buffers. On failure, `stdo run` prints the PID and last known status of each direct child it started.
 
+### Scheduling maintenance jobs
+
+Try `stdo run -f examples/13-maintenance.yaml` to see [a complete workflow](examples/13-maintenance.yaml) with independent jobs and an absent tool.
+
+- Set `depends_on: [refresh]` on a step to wait for completion without feeding it any bytes. Set `capture_stdout: false` on the producer when its output is unused.
+- Set workflow-level `max_concurrency: 4` to run wide layers in batches of up to four commands. A limit from 1 through 16 allows more than 16 steps per layer. Each batch waits for its slowest command.
+- Give commands sharing an exclusive resource the same `resource_lock: brew`. Only one runs at a time within this workflow invocation. Separate runs and child workflows have independent locks and limits. Use `depends_on` when order matters.
+- Live pipe chains must fit in one batch and cannot reuse a lock. Use `pipe_mode: atomic` with captured output to split a chain. A consumer that also declares its producer in `depends_on` waits for completion and needs captured output.
+- Set `optional: true` to tolerate an absent executable. Check `steps.tool.missing` in templates. A missing tool returns empty stdout and exit code 127 without using the cache. An installed tool that exits 127 still follows the normal exit policy.
+
 Use `{{ inputs.key }}` in command arguments and pass step output through `stdin` templates or `pipe_from`. The workflow's `output` template determines what `stdo run` writes to stdout.
 
 Pass `--telemetry` (`-t`) to print step and layer timings, time to first byte (TTFB), captured byte counts, and peak monitored buffer usage to stderr. Failed runs include a partial report. Failed commands also surface captured stderr above the PID ledger.

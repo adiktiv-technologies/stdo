@@ -89,6 +89,9 @@ fn check_commands(
                 location: format!("executable for step {:?}", step.id),
                 source,
             })?;
+        if command.optional && executable_missing(&program) {
+            continue;
+        }
         if resolve_executable(&program).is_none() {
             missing.insert(format!(
                 "{program:?} (step {}{})",
@@ -114,6 +117,18 @@ fn check_commands(
     }
 
     Ok(())
+}
+
+pub(crate) fn executable_missing(program: &str) -> bool {
+    let absent = |p: &Path| {
+        p.metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    if program.contains('/') {
+        return absent(Path::new(program));
+    }
+    let paths = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    env::split_paths(&paths).all(|dir| absent(&dir.join(program)))
 }
 
 pub(crate) fn resolve_executable(program: &str) -> Option<PathBuf> {

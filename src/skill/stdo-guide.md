@@ -16,6 +16,11 @@ A workflow is a YAML document with `version: "1.0"`, a `name`, and a list of `st
 - To branch, use a step with `type: switch`, a templated `condition`, and `cases` mapping rendered strings to step IDs, e.g. `cases: {"true": approve, "false": reject}`. Guard references to skipped outputs in the final template.
 - To compose workflows, invoke a child explicitly, e.g. `cmd: [stdo, run, -f, child.yaml]`. Relative child paths use the process working directory. Doctor follows static calls and checks cycles; runtime also guards recursion. Static inspection is bounded to 16 nested files and 64 calls.
 - Graph defaults allow 64 steps, 16 layers and 16 steps per layer. `--force` on run, doctor or top overrides graph size limits. Streams captured in memory are limited to 8 MiB each, with a shared 32 MiB monitored-buffer budget. For large data, stream into a consumer or write a file.
+- Set `depends_on: [refresh]` on a step to wait for completion without feeding it any bytes. Set `capture_stdout: false` on the producer when its output is unused.
+- Set workflow-level `max_concurrency: 4` to run wide layers in batches of up to four commands. A limit from 1 through 16 allows more than 16 steps per layer. Each batch waits for its slowest command.
+- Give commands sharing an exclusive resource the same `resource_lock: brew`. Only one runs at a time within this workflow invocation. Separate runs and child workflows have independent locks and limits. Use `depends_on` when order matters.
+- Live pipe chains must fit in one batch and cannot reuse a lock. Use `pipe_mode: atomic` with captured output to split a chain. A consumer that also declares its producer in `depends_on` waits for completion and needs captured output.
+- Set `optional: true` to tolerate an absent executable. Check `steps.tool.missing` in templates. A missing tool returns empty stdout and exit code 127 without using the cache. An installed tool that exits 127 still follows the normal exit policy.
 
 ### Execution, caching and failures
 
