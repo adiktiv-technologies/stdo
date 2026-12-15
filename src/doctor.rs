@@ -128,7 +128,19 @@ pub(crate) fn executable_missing(program: &str) -> bool {
         return absent(Path::new(program));
     }
     let paths = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-    env::split_paths(&paths).all(|dir| absent(&dir.join(program)))
+    env::split_paths(&paths).all(|dir| {
+        // Ignore unusable PATH entries, but keep visible non-executable files as errors.
+        let candidate = dir.join(program);
+        match candidate.metadata() {
+            Ok(_) => false,
+            Err(e) => matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::NotADirectory
+                    | std::io::ErrorKind::PermissionDenied
+            ),
+        }
+    })
 }
 
 pub(crate) fn resolve_executable(program: &str) -> Option<PathBuf> {

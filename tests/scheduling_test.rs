@@ -57,7 +57,12 @@ steps:
     ignore_exit_code: true
 output: "{{ steps.probe.missing | lower }} {{ steps.probe.exit_code }} {{ steps.probe.stdout }}"
 "#;
-    assert!(invoke(d.path(), yaml, &["doctor"]).status.success());
+    let doctor = invoke(d.path(), yaml, &["doctor"]);
+    assert!(doctor.status.success());
+    assert_eq!(
+        doctor.stdout,
+        b"probe: 1 step in 1 layer, required executables available\n"
+    );
     for args in [
         vec!["run", "-t"],
         vec!["run", "-t", "--no-cache"],
@@ -65,6 +70,9 @@ output: "{{ steps.probe.missing | lower }} {{ steps.probe.exit_code }} {{ steps.
     ] {
         let o = invoke(d.path(), yaml, &args);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        if args[0] == "top" {
+            assert!(String::from_utf8_lossy(&o.stderr).contains("○ MISSING"));
+        }
         assert_eq!(o.stdout, b"true 127 ");
         assert!(String::from_utf8_lossy(&o.stderr)
             .to_lowercase()
@@ -127,4 +135,35 @@ fn wide_layer_respects_limit() {
     )
     .status
     .success());
+}
+
+#[test]
+fn optional_search_skips_invalid_path_entries() {
+    let d = tempdir().unwrap();
+    fs::write(
+        d.path().join("stdo.yaml"),
+        r#"version: '1.0'
+name: search
+steps:
+  - id: probe
+    cmd: [absent-tool]
+    optional: true
+    cache: true
+output: "{{ steps.probe.exit_code }}"
+"#,
+    )
+    .unwrap();
+    let check = |action: &str| {
+        Command::new(env!("CARGO_BIN_EXE_stdo"))
+            .arg(action)
+            .current_dir(d.path())
+            .env("PATH", "/dev/null:.")
+            .output()
+            .unwrap()
+    };
+    assert!(check("doctor").status.success());
+    assert_eq!(check("run").stdout, b"127");
+    fs::write(d.path().join("absent-tool"), "not executable").unwrap();
+    assert!(!check("doctor").status.success());
+    assert!(!check("run").status.success());
 }
