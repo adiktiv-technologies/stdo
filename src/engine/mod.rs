@@ -134,7 +134,7 @@ async fn run_workflow(
         .map(|(index, step)| (step.id.as_str(), index))
         .collect();
 
-    let plan = graph.execution_plan(workflow, no_cache);
+    let plan = graph.scheduled_plan(workflow, no_cache)?;
     for group in plan.groups {
         let cancel = telemetry
             .and_then(|t| t.monitor.as_ref())
@@ -147,6 +147,7 @@ async fn run_workflow(
         let mut pipes = BTreeMap::<usize, pipe::Outputs>::new();
         let context = context! { inputs => &inputs, steps => &outputs };
         let mut commands = Vec::new();
+        let mut missing = Vec::new();
         for (layer_number, index) in group {
             if let Some(report) = telemetry {
                 layer_timings
@@ -222,6 +223,10 @@ async fn run_workflow(
                             })
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    if command.optional && crate::doctor::executable_missing(&argv[0]) {
+                        missing.push((layer_number, index, step.id.clone()));
+                        continue;
+                    }
                     let input = match plan.live_sources[index] {
                         Some(source) => Some(pipes.entry(source).or_default().connect()),
                         None => command_input(command, &context, &outputs, &budget, &step.id)?
@@ -266,6 +271,28 @@ async fn run_workflow(
             }
         }
 
+        for (layer, index, id) in missing {
+            let mut diagnostic = budget.buffer();
+            diagnostic.append(b"executable not found", &id)?;
+            let output = StepOutput {
+                captured: Captured {
+                    stdout: Arc::new(budget.buffer()),
+                    stderr: diagnostic,
+                    status: std::os::unix::process::ExitStatusExt::from_raw(127 << 8),
+                },
+                json: None,
+                missing: true,
+            };
+            if let Some(report) = telemetry {
+                let mut timer = report.step(layer, index, &id);
+                timer.set_status(Status::Missing);
+                timer.set_streams(&[], output.captured.stderr.bytes());
+            }
+            if let Some(outgoing) = pipes.remove(&index) {
+                outgoing.finish().await;
+            }
+            outputs.insert(id, TemplateValue::from_object(output));
+        }
         let mut tasks = JoinSet::new();
         let mut error = None;
         for (layer_number, index, id, command, argv, input, entry) in commands {
@@ -525,6 +552,7 @@ fn command_input(
 }
 
 struct StepOutput {
+    missing: bool,
     captured: Captured,
     json: Option<TemplateValue>,
 }
@@ -554,7 +582,11 @@ impl StepOutput {
             )?)),
             None => None,
         };
-        Ok(Self { captured, json })
+        Ok(Self {
+            captured,
+            json,
+            missing: false,
+        })
     }
 }
 
@@ -567,6 +599,7 @@ impl std::fmt::Debug for StepOutput {
 impl Object for StepOutput {
     fn get_value_by_str(self: &Arc<Self>, key: &str) -> Option<TemplateValue> {
         match key {
+            "missing" => Some(self.missing.into()),
             "stdout" => Some(
                 String::from_utf8_lossy(self.captured.stdout.bytes())
                     .into_owned()

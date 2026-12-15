@@ -13,6 +13,8 @@ pub struct Workflow {
     pub description: Option<String>,
     #[serde(default)]
     pub inputs: BTreeMap<String, Input>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_concurrency: Option<usize>,
     pub steps: Vec<Step>,
     pub output: Option<String>,
 }
@@ -59,6 +61,8 @@ pub enum InputKind {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Step {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
     pub name: Option<String>,
     #[serde(flatten)]
     pub kind: StepKind,
@@ -91,6 +95,10 @@ enum SwitchKind {
 #[serde(deny_unknown_fields)]
 pub struct CommandStep {
     pub cmd: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_lock: Option<String>,
     pub stdin: Option<String>,
     pub pipe_from: Option<String>,
     #[serde(default, skip_serializing_if = "PipeMode::is_concurrent")]
@@ -150,6 +158,13 @@ impl CommandStep {
 
     pub(crate) fn validate_options(&self, location: &str) -> Result<(), Error> {
         let invalid = |message| Error::InvalidWorkflow(format!("{location}: {message}"));
+        if self
+            .resource_lock
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            return Err(invalid("resource_lock must not be blank"));
+        }
         if self.pipe_mode == PipeMode::Atomic && self.pipe_from.is_none() {
             return Err(invalid("pipe_mode: atomic requires pipe_from"));
         }

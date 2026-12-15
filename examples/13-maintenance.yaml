@@ -1,0 +1,22 @@
+version: "1.0"
+name: maintenance-demo
+max_concurrency: 2
+steps:
+  - id: refresh
+    cmd: [echo, refresh]
+    capture_stdout: false
+  - id: upgrade
+    depends_on: [refresh]
+    resource_lock: packages
+    cmd: [echo, upgrade]
+  - id: inspect
+    depends_on: [refresh]
+    resource_lock: packages
+    cmd: [echo, inspect]
+  - id: tool
+    cmd: [stdo-demo-absent, --version]
+    optional: true
+    cache: true
+output: |
+  {{ steps.upgrade.stdout | trim }} / {{ steps.inspect.stdout | trim }}
+  Tool: {{ "not installed" if steps.tool.missing else steps.tool.stdout | trim }}

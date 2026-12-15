@@ -135,3 +135,7 @@ The [word-count workflow](12-count-words.yaml) passes a string from `printf` to 
 ```sh
 stdo run -f examples/12-count-words.yaml -i 'message=one two'
 ```
+
+## 13 · Local maintenance scheduling
+
+Run `stdo run -t -f examples/13-maintenance.yaml` to simulate maintenance with harmless echo commands. Two jobs wait for a refresh without receiving its output. Their shared lock prevents overlap. The optional version probe can run alongside the refresh and reports an absent tool without caching the absence.

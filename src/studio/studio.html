@@ -108,6 +108,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,29vw);height:
   .catalog-metadata,.catalog-inputs{grid-template-columns:1fr}
 }
 .node .subworkflow-badge{margin:4px 7px;padding:4px 5px}.node .subworkflow-badge span{min-width:0;overflow-wrap:anywhere}
+.edge.order{stroke:var(--muted);stroke-dasharray:5 4}
 </style>
 </head>
 <body>
@@ -562,6 +563,9 @@ function drawEdges() {
     layer.append(hit,path(d,'edge '+kind));
   }
   for (const step of state.workflow.steps) {
+    for (const from of step.depends_on || []) edge(from,step.id,'order','wait for '+from,() => {
+      step.depends_on = step.depends_on.filter(id => id !== from);
+    });
     if (step.pipe_from) edge(step.pipe_from,step.id,'pipe','pipe to '+step.id,() => {
       delete step.pipe_from;
       delete step.pipe_mode;
@@ -868,6 +872,7 @@ function renameStep(step,id) {
   const old = step.id;
   rewriteTemplates(STEP_REFERENCE,old,id);
   for (const other of state.workflow.steps) {
+    if (other.depends_on) other.depends_on = other.depends_on.map(source => source === old ? id : source);
     if (other.pipe_from === old) other.pipe_from = id;
     for (const [label,target] of Object.entries(other.cases || {})) {
       if (target === old) other.cases[label] = id;
@@ -885,6 +890,7 @@ function removeStep(step) {
   if (!editAllowed() || !confirm('Delete ' + step.id + ' and its connections?')) return;
   state.workflow.steps = state.workflow.steps.filter(candidate => candidate !== step);
   for (const other of state.workflow.steps) {
+    if (other.depends_on) other.depends_on = other.depends_on.filter(source => source !== step.id);
     if (other.pipe_from === step.id) {
       delete other.pipe_from;
       delete other.pipe_mode;
@@ -909,6 +915,9 @@ function renderEditor() {
     pane.append(button('← Workflow settings', () => selectStep(null)), element('h3', 'Edit ' + step.id));
     const change = (key,value) => { step[key] = value; changed(false); };
     pane.append(textField('Step ID',step.id,id => renameStep(step,id)));
+    pane.append(jsonField('Depends on (JSON array of step IDs)',step.depends_on,
+      value => value === undefined || (Array.isArray(value) && value.every(id => typeof id === 'string')),
+      value => change('depends_on',value)));
     pane.append(textField('Display name',step.name,value => change('name',value || null)));
     if (step.type === 'switch') {
       pane.append(textField('Condition template',step.condition,value => change('condition',value),true));
@@ -951,6 +960,8 @@ function renderEditor() {
           (value.backoff_ms === undefined || (Number.isInteger(value.backoff_ms) &&
             value.backoff_ms >= 0 && value.backoff_ms <= 60000))),
         value => change('retry',value)));
+      pane.append(toggle('Optional executable',step.optional,value => change('optional',value)));
+      pane.append(textField('Resource lock',step.resource_lock,value => change('resource_lock',value || null)));
       pane.append(toggle('Ignore nonzero exit codes',step.ignore_exit_code,value => change('ignore_exit_code',value)));
       pane.append(selectField('Parse stdout',[['','Raw bytes'],['json','JSON'],['jsonl','JSON Lines (JSONL)']],step.parse_stdout || '',
         value => change('parse_stdout',value || null)));
@@ -961,6 +972,9 @@ function renderEditor() {
   const workflow = state.workflow;
   pane.append(element('h2','Workflow settings'));
   const change = (key,value) => { workflow[key] = value; changed(false); };
+  pane.append(jsonField('Max concurrent commands',workflow.max_concurrency,
+    value => value === undefined || (Number.isSafeInteger(value) && value > 0),
+    value => change('max_concurrency',value),false));
   pane.append(textField('Workflow name',workflow.name,value => change('name',value)));
   pane.append(textField('Description',workflow.description,value => change('description',value || null),true));
   pane.append(textField('Output template',workflow.output,value => change('output',value || null),true));
@@ -1391,10 +1405,10 @@ function renderRequirements(data) {
     panel.append(grid);
   }
   table('CLI Binaries',['Executable','Source','Status','Resolved Path'],data.binaries.map(binary => {
-    const badge = element('span',binary.installed ? '✓ Installed' : '✗ Missing','requirement-status');
-    badge.dataset.ok = String(binary.installed);
+    const badge = element('span',binary.installed ? '✓ Installed' : binary.optional ? 'Optional · missing' : '✗ Missing','requirement-status');
+    badge.dataset.ok = String(binary.installed || binary.optional === true);
     return [element('code',binary.name),(binary.sources || ['step cmd']).join(', '),badge,
-      element('code',binary.path || (binary.name === 'dscr' ? 'Not in PATH — Nexdatas DSCR Edge AI engine (https://nexdatas.com)' : 'Install this executable and add it to PATH'))];
+      element('code',binary.path || (binary.optional ? 'Skipped when unavailable' : binary.name === 'dscr' ? 'Not in PATH — Nexdatas DSCR Edge AI engine (https://nexdatas.com)' : 'Install this executable and add it to PATH'))];
   }));
   if (data.models.length) table('Local AI Models (Ollama)',['Model','Referenced By','Pull Command'],
     data.models.map(model => {
@@ -1462,7 +1476,7 @@ function updateBadge(card, result) {
     return;
   }
   card.dataset.result = result.kind === 'running' ? 'running' : result.cache_hit ? 'cached' :
-    ['skipped','cancelled'].includes(result.kind) ? 'skipped' :
+    ['skipped','cancelled','missing'].includes(result.kind) ? 'skipped' :
       ['failed','timed_out'].includes(result.kind) || (result.kind === 'exit' && result.exit_code !== 0) ? 'failed' : 'passed';
   if (result.kind === 'running') {
     const badge = element('span',undefined,'badge');
