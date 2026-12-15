@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/adiktiv-technologies/stdo/compare/v0.6.1...v0.7.0) - 2026-12-15
+
+### Added
+
+- *(engine)* [**breaking**] add workflow scheduling and optional commands ([#44](https://github.com/adiktiv-technologies/stdo/pull/44))
+
 ## [0.6.1](https://github.com/adiktiv-technologies/stdo/compare/v0.6.0...v0.6.1) - 2026-11-21
 
 ### Added
